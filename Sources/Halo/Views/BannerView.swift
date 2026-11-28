@@ -149,15 +149,23 @@ struct PrayerBanner: View {
     let next: Prayer?
 
     var body: some View {
+        let christian = prayer.tradition == .christianity
         HStack(spacing: 16) {
-            Image(systemName: prayer.name == "Fajr" ? "sunrise.fill" : (prayer.name == "Maghrib" ? "sunset.fill" : "moon.stars.fill"))
-                .font(.system(size: 34))
-                .symbolRenderingMode(.multicolor)
-                .shadow(color: .yellow.opacity(0.5), radius: 10)
+            Group {
+                if christian {
+                    Image(systemName: "cross.fill")
+                        .foregroundStyle(LinearGradient(colors: [.yellow, .orange], startPoint: .top, endPoint: .bottom))
+                } else {
+                    Image(systemName: prayer.name == "Fajr" ? "sunrise.fill" : (prayer.name == "Maghrib" ? "sunset.fill" : "moon.stars.fill"))
+                        .symbolRenderingMode(.multicolor)
+                }
+            }
+            .font(.system(size: 34))
+            .shadow(color: .yellow.opacity(0.5), radius: 10)
             VStack(alignment: .leading, spacing: 3) {
-                Text("It's time for \(prayer.name)")
+                Text(christian ? "Time to pray · \(prayer.name)" : "It's time for \(prayer.name)")
                     .font(.system(size: 16, weight: .heavy, design: .rounded))
-                Text("حان الآن موعد صلاة \(prayer.arabic)")
+                Text(christian ? "حان وقت صلاة \(prayer.arabic)" : "حان الآن موعد صلاة \(prayer.arabic)")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.8))
             }

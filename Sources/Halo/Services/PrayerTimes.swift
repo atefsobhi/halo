@@ -1,5 +1,20 @@
 import Foundation
 
+/// What the Today tab shows for daily prayer. Nothing is assumed: the user picks.
+enum Faith: String, CaseIterable, Identifiable {
+    case none, islam, christianity
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .none: return "None"
+        case .islam: return "Islam · Prayer times"
+        case .christianity: return "Christianity · Agpeya"
+        }
+    }
+}
+
 enum PrayerMethod: String, CaseIterable, Identifiable {
     case egypt, mwl, ummAlQura, isna, karachi, dubai
 
@@ -41,10 +56,13 @@ enum PrayerMethod: String, CaseIterable, Identifiable {
 }
 
 struct Prayer: Identifiable, Equatable {
+    enum Tradition { case islam, christianity, sun }
+
     let name: String
     let arabic: String
     let time: Date
     let isPrayer: Bool
+    var tradition: Tradition = .islam
     var id: String { name + "\(time.timeIntervalSince1970)" }
 }
 
@@ -106,6 +124,41 @@ enum PrayerCalculator {
         ]
     }
 
+    /// Coptic Agpeya hours. Prime follows sunrise and Vespers follows sunset when the location is known;
+    /// otherwise the traditional 6 AM / 6 PM.
+    static func agpeya(for date: Date, lat: Double?, lon: Double?) -> [Prayer] {
+        let start = Calendar.current.startOfDay(for: date)
+        func at(_ hours: Double) -> Date { start.addingTimeInterval(hours * 3600) }
+        var sunrise = at(6), sunset = at(18)
+        if let lat, let lon {
+            let sun = times(for: date, lat: lat, lon: lon, method: .egypt, hanafi: false)
+            if sun.count == 6 {
+                sunrise = sun[1].time
+                sunset = sun[4].time
+            }
+        }
+        let hours: [(String, String, Date)] = [
+            ("Prime", "باكر", sunrise),
+            ("Terce", "الساعة الثالثة", at(9)),
+            ("Sext", "الساعة السادسة", at(12)),
+            ("None", "الساعة التاسعة", at(15)),
+            ("Vespers", "الغروب", sunset),
+            ("Compline", "النوم", at(21)),
+            ("Midnight", "نصف الليل", at(24)),
+        ]
+        return hours.map { Prayer(name: $0.0, arabic: $0.1, time: $0.2, isPrayer: true, tradition: .christianity) }
+    }
+
+    /// Sunrise and sunset only, for people who chose no prayer times.
+    static func sun(for date: Date, lat: Double, lon: Double) -> [Prayer] {
+        let all = times(for: date, lat: lat, lon: lon, method: .egypt, hanafi: false)
+        guard all.count == 6 else { return [] }
+        return [
+            Prayer(name: "Sunrise", arabic: "الشروق", time: all[1].time, isPrayer: false, tradition: .sun),
+            Prayer(name: "Sunset", arabic: "الغروب", time: all[4].time, isPrayer: false, tradition: .sun),
+        ]
+    }
+
     private static func julian(_ year: Int, _ month: Int, _ day: Int) -> Double {
         var y = Double(year), m = Double(month)
         if m <= 2 { y -= 1; m += 12 }
@@ -139,6 +192,15 @@ final class PrayerStore: ObservableObject {
     @Published var alertsEnabled: Bool {
         didSet { UserDefaults.standard.set(alertsEnabled, forKey: "halo.prayer.alerts") }
     }
+    @Published var faith: Faith {
+        didSet { UserDefaults.standard.set(faith.rawValue, forKey: "halo.faith"); recompute() }
+    }
+    /// False until the user picks a faith (or None) on the Today tab.
+    @Published private(set) var faithChosen: Bool
+    /// Christian verse of the day in Arabic (Van Dyke) or English (KJV).
+    @Published var verseInArabic: Bool {
+        didSet { UserDefaults.standard.set(verseInArabic, forKey: "halo.verse.arabic") }
+    }
 
     var onPrayerTime: ((Prayer) -> Void)?
 
@@ -151,11 +213,28 @@ final class PrayerStore: ObservableObject {
         method = PrayerMethod(rawValue: d.string(forKey: "halo.prayer.method") ?? "") ?? .egypt
         hanafi = d.bool(forKey: "halo.prayer.hanafi")
         alertsEnabled = d.object(forKey: "halo.prayer.alerts") as? Bool ?? true
+        faith = Faith(rawValue: d.string(forKey: "halo.faith") ?? "") ?? .none
+        faithChosen = d.bool(forKey: "halo.faith.chosen")
+        verseInArabic = d.object(forKey: "halo.verse.arabic") as? Bool
+            ?? (Locale.preferredLanguages.first?.hasPrefix("ar") ?? false)
         let t = Timer(timeInterval: 20, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.check() }
         }
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        recompute()
+    }
+
+    /// Dev only: show the first-run chooser again.
+    func resetChoice() {
+        faithChosen = false
+        UserDefaults.standard.set(false, forKey: "halo.faith.chosen")
+    }
+
+    func choose(_ faith: Faith) {
+        faithChosen = true
+        UserDefaults.standard.set(true, forKey: "halo.faith.chosen")
+        self.faith = faith
     }
 
     func update(lat: Double, lon: Double) {
@@ -168,13 +247,31 @@ final class PrayerStore: ObservableObject {
         today.first { $0.isPrayer && $0.time > Date() } ?? tomorrowFajr
     }
 
+    /// Islamic times for today, used for Ramadan (imsak / iftar) whatever list is shown.
+    var islamicToday: [Prayer] {
+        guard let location else { return [] }
+        return PrayerCalculator.times(for: Date(), lat: location.lat, lon: location.lon, method: method, hanafi: hanafi)
+    }
+
     private func recompute() {
-        guard let location else { return }
         let now = Date()
-        today = PrayerCalculator.times(for: now, lat: location.lat, lon: location.lon, method: method, hanafi: hanafi)
-        if let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: now) {
+        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: now) ?? now
+        switch faith {
+        case .islam:
+            guard let location else {
+                today = []
+                tomorrowFajr = nil
+                return
+            }
+            today = PrayerCalculator.times(for: now, lat: location.lat, lon: location.lon, method: method, hanafi: hanafi)
             tomorrowFajr = PrayerCalculator.times(for: tomorrow, lat: location.lat, lon: location.lon,
                                                   method: method, hanafi: hanafi).first
+        case .christianity:
+            today = PrayerCalculator.agpeya(for: now, lat: location?.lat, lon: location?.lon)
+            tomorrowFajr = PrayerCalculator.agpeya(for: tomorrow, lat: location?.lat, lon: location?.lon).first
+        case .none:
+            today = location.map { PrayerCalculator.sun(for: now, lat: $0.lat, lon: $0.lon) } ?? []
+            tomorrowFajr = nil
         }
     }
 
@@ -182,8 +279,9 @@ final class PrayerStore: ObservableObject {
         let now = Date()
         if let first = today.first, !Calendar.current.isDate(first.time, inSameDayAs: now) { recompute() }
         defer { lastCheck = now }
-        guard alertsEnabled else { return }
-        for prayer in today where prayer.isPrayer && prayer.time > lastCheck && prayer.time <= now {
+        guard alertsEnabled, faith != .none else { return }
+        // No alert at midnight: nobody wants the notch to light up while asleep.
+        for prayer in today where prayer.isPrayer && prayer.name != "Midnight" && prayer.time > lastCheck && prayer.time <= now {
             onPrayerTime?(prayer)
         }
     }

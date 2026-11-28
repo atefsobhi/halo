@@ -123,12 +123,34 @@ final class NotchController {
             return nil
         }) { monitors.append(m) }
 
+        // A click anywhere outside the notch (or outside a card) closes it right away.
         if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.vm.isOpen, !self.openRect().contains(NSEvent.mouseLocation) else { return }
-                self.close()
-            }
+            MainActor.assumeIsolated { _ = self?.handleClick(at: NSEvent.mouseLocation) }
         }) { monitors.append(m) }
+
+        // Halo's window is a bit bigger than the notch; clicks on its transparent edges count as outside too.
+        if let m = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] event in
+            guard let self, event.window === self.panel else { return event }
+            return self.handleClick(at: NSEvent.mouseLocation) ? nil : event
+        }) { monitors.append(m) }
+    }
+
+    /// Closes the notch or dismisses a card when the click lands outside it. Returns true if it did.
+    private func handleClick(at point: NSPoint) -> Bool {
+        if vm.colorPicker.isPicking { return false }
+        if vm.isOpen {
+            let visible = topRect(width: vm.openSize.width + 2 * NotchViewModel.openTopRadius, height: vm.openSize.height)
+            guard !visible.contains(point) else { return false }
+            close()
+            return true
+        }
+        if let banner = vm.banner {
+            let visible = topRect(width: banner.size.width + 2 * NotchViewModel.openTopRadius, height: banner.size.height)
+            guard !visible.contains(point) else { return false }
+            vm.dismissBanner()
+            return true
+        }
+        return false
     }
 
     /// Connects the services that pop things out of the notch on their own.
@@ -219,6 +241,13 @@ final class NotchController {
             vm.calendar.loadDemo()
             vm.timer.loadDemo()
             vm.colorPicker.loadDemo()
+        case "faith-islam": vm.prayers.choose(.islam)
+        case "faith-christian": vm.prayers.choose(.christianity)
+        case "faith-none": vm.prayers.choose(.none)
+        case "faith-reset": vm.prayers.resetChoice()
+        case "demo-prayer-christian":
+            vm.showBanner(.prayer(Prayer(name: "Vespers", arabic: "الغروب", time: Date(), isPrayer: true, tradition: .christianity)),
+                          duration: 8)
         case "demo-color":
             vm.showBanner(.colorPicked, duration: 10)
         case "demo-convert":

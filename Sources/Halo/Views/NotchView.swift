@@ -325,8 +325,8 @@ struct SettingsMenu: View {
             Toggle("Glow on New Notifications", isOn: $vm.glowEnabled)
             Toggle("Meeting Alerts", isOn: $vm.meetingAlerts)
             Toggle("AirPods & Headphones Card", isOn: $vm.deviceBanners)
-            Menu("Prayer Times") {
-                PrayerSettings(prayers: vm.prayers)
+            Menu("Faith & Prayers") {
+                FaithSettings(prayers: vm.prayers)
             }
             Divider()
             Toggle("Launch at Login", isOn: Binding(
@@ -354,15 +354,26 @@ struct SettingsMenu: View {
     }
 }
 
-struct PrayerSettings: View {
+struct FaithSettings: View {
     @ObservedObject var prayers: PrayerStore
 
     var body: some View {
-        Toggle("Alert at Prayer Time", isOn: $prayers.alertsEnabled)
-        Picker("Method", selection: $prayers.method) {
-            ForEach(PrayerMethod.allCases) { Text($0.label).tag($0) }
+        Picker("Show", selection: Binding(get: { prayers.faith }, set: { prayers.choose($0) })) {
+            ForEach(Faith.allCases) { Text($0.label).tag($0) }
         }
         .pickerStyle(.inline)
-        Toggle("Hanafi Asr", isOn: $prayers.hanafi)
+        if prayers.faith != .none {
+            Divider()
+            Toggle("Alert at Prayer Time", isOn: $prayers.alertsEnabled)
+        }
+        if prayers.faith == .islam {
+            Picker("Calculation Method", selection: $prayers.method) {
+                ForEach(PrayerMethod.allCases) { Text($0.label).tag($0) }
+            }
+            Toggle("Hanafi Asr", isOn: $prayers.hanafi)
+        }
+        if prayers.faith == .christianity {
+            Toggle("Verse of the Day in Arabic", isOn: $prayers.verseInArabic)
+        }
     }
 }

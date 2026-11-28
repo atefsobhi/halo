@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Your MacBook's notch, turned into a control center.</b><br>
-  Music, system stats, quick switches, screenshots and recording, a color picker, prayer times, a file shelf and more, all one hover away.
+  Music, system stats, quick switches, screenshots and recording, a color picker, daily prayers, a file shelf and more, all one hover away.
 </p>
 
 <p align="center">
@@ -59,10 +59,18 @@ Press `⌃⌥C`. As you move over the screen, the notch shows a magnifier of the
 
 <img src="docs/images/color-picker.png" alt="Color picker">
 
-### ☀️ Today
-The date, the weather, **prayer times** (calculated on your Mac, Egyptian method by default, with Arabic names and a countdown to the next prayer), and your next events.
+### ☀️ Today, and daily prayers for your faith
+The date, the weather and your next events. For daily prayers, Halo **doesn't assume anything about you**: the first time you open Today, it asks what to show, and you can change it anytime from the `…` menu.
 
-<img src="docs/images/calendar.png" alt="Today tab with weather, prayer times and events">
+<img src="docs/images/today-choose.png" alt="Choosing what Today shows">
+
+- **Islam:** the five prayer times calculated on your Mac (Egyptian Authority by default, 6 methods to choose from), the Hijri date, a countdown to Ramadan and the Eids, imsak and iftar times during Ramadan, and an ayah of the day.
+- **Christianity:** the hours of the Coptic **Agpeya** (Prime follows sunrise and Vespers follows sunset), the Coptic date, the current fast with its day number (Nativity Fast, Great Lent, Apostles' Fast…), the next feast with a countdown (Christmas, Easter calculated every year, Theophany…), and a verse of the day in Arabic or English.
+- **None:** sunrise, sunset and a world clock.
+
+An alert drops out of the notch at each prayer time (except midnight). You can turn alerts off.
+
+<img src="docs/images/today-faiths.png" alt="Today with Islam, Christianity and None">
 
 ### 🗂️ Shelf
 Drag any file onto the notch to keep it handy, then drag it out into any app or AirDrop it. The ✨ button converts files right there: images to JPG, PNG, HEIC or WebP, or down to 50% size; videos compressed to 720p or HEVC; audio extracted to M4A; anything zipped.
@@ -81,7 +89,9 @@ A history of the text you copy (password-manager entries are skipped), and a scr
 Without you opening anything, the notch drops down to tell you:
 - **AirPods or headphones connected**, with the battery of each earbud and the case
 - **A meeting in 5 minutes**, with a **Join** button for Zoom, Google Meet, Teams or Webex
-- **Prayer time**, in English and Arabic
+- **Prayer time**, for the faith you chose, in English and Arabic
+
+Click anywhere outside a card (or outside the open notch) and it closes right away.
 
 <img src="docs/images/cards.png" alt="AirPods, meeting and prayer cards">
 
@@ -112,7 +122,7 @@ Halo asks for each permission only when you first use the feature that needs it.
 | --- | --- |
 | Automation (Music, Spotify, System Events) | Showing and controlling what's playing, Dark Mode, Dock and menu bar switches |
 | Calendars | Your events and the meeting alert |
-| Location | Weather and prayer times (or type your city instead) |
+| Location | Weather, prayer times and sunrise/sunset (or type your city instead) |
 | Bluetooth | The Bluetooth switch |
 | Microphone | The mic level meter (only while you test) |
 | Screen Recording | Recording, and the magnifier in the live color picker |
@@ -124,7 +134,7 @@ Everything runs on your Mac. No accounts, no analytics, no tracking. Halo only t
 - get the weather from [Open-Meteo](https://open-meteo.com) (your coordinates are rounded to about 1 km), and
 - download Spotify cover art.
 
-Prayer times are calculated locally. Your clipboard, notes, shelf and stats never leave the Mac.
+Prayer times, feasts, fasts and the verse of the day are all calculated or stored locally. Your clipboard, notes, shelf and stats never leave the Mac.
 
 ## Shortcuts
 
@@ -133,14 +143,14 @@ Prayer times are calculated locally. Your clipboard, notes, shelf and stats neve
 | `⌃⌥Space` | Open or close the notch |
 | `⌃⌥R` | Start or stop a screen recording |
 | `⌃⌥C` | Live color picker (click to pick, `Esc` to cancel) |
-| `Esc` | Close the notch |
+| `Esc` or a click outside | Close the notch |
 
 ## Settings
 
 Click `…` in the open notch:
 - **Style:** Aurora (saturated, the default), Liquid Glass, or Midnight (solid black)
 - Volume & brightness HUD, notification glow, meeting alerts, AirPods card
-- Prayer times: method (Egyptian Authority, Muslim World League, Umm al-Qura, ISNA, Karachi, Dubai), Hanafi Asr, alerts
+- **Faith & Prayers:** Islam, Christianity or None; alerts; for Islam the calculation method (Egyptian Authority, Muslim World League, Umm al-Qura, ISNA, Karachi, Dubai) and Hanafi Asr; for Christianity the verse language
 - Launch at Login
 
 ## Focus and Do Not Disturb
@@ -174,7 +184,8 @@ For development, you can open a tab or preview a card from the terminal:
 
 ```bash
 ./scripts/notch.sh system        # any tab: home, system, controls, capture, calendar, shelf, clipboard, timer, notes
-./scripts/notch.sh demo-device   # demo-meeting, demo-prayer, demo-hud, demo-notice, demo-color
+./scripts/notch.sh demo-device   # demo-meeting, demo-prayer, demo-prayer-christian, demo-hud, demo-notice, demo-color
+./scripts/notch.sh faith-reset   # show the faith chooser again (faith-islam, faith-christian, faith-none)
 ```
 
 ### Project layout
