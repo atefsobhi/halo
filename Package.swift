@@ -16,6 +16,9 @@ let package = Package(
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("QuickLookThumbnailing"),
                 .linkedFramework("CoreWLAN"),
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("CoreLocation"),
+                .linkedFramework("ScreenCaptureKit"),
             ]
         )
     ]

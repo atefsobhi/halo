@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct NotchView: View {
     @ObservedObject var vm: NotchViewModel
+    var onBannerTap: (NotchBanner) -> Void = { _ in }
 
     var body: some View {
         let size = vm.currentSize
@@ -20,6 +21,15 @@ struct NotchView: View {
                             .combined(with: .scale(scale: 0.9, anchor: .top))
                             .animation(.spring(response: 0.42, dampingFraction: 0.8).delay(0.06)),
                         removal: .opacity.animation(.easeOut(duration: 0.1))))
+            } else if let banner = vm.banner {
+                BannerView(vm: vm, banner: banner, onTap: { onBannerTap(banner) })
+                    .padding(.horizontal, vm.topRadius)
+                    .id(banner.id)
+                    .transition(.asymmetric(
+                        insertion: .opacity
+                            .combined(with: .scale(scale: 0.85, anchor: .top))
+                            .animation(.spring(response: 0.45, dampingFraction: 0.75).delay(0.05)),
+                        removal: .opacity.animation(.easeOut(duration: 0.12))))
             } else {
                 CollapsedNotchContent(vm: vm)
                     .padding(.horizontal, vm.topRadius)
@@ -28,9 +38,9 @@ struct NotchView: View {
         }
         .frame(width: size.width + vm.topRadius * 2, height: size.height, alignment: .top)
         .clipShape(shape)
-        .shadow(color: .black.opacity(vm.isOpen ? 0.55 : 0), radius: 24, y: 12)
-        // Closed + music: a soft glow in the cover's color under the notch.
-        .shadow(color: !vm.isOpen && vm.activity == .music ? vm.media.accent.opacity(0.75) : .clear, radius: 9, y: 2)
+        .shadow(color: .black.opacity(vm.isExpanded ? 0.55 : 0), radius: 24, y: 12)
+        // Closed: a soft glow in the color of what's going on (song cover, app with a new badge, recording).
+        .shadow(color: (vm.glowColor ?? .clear).opacity(0.8), radius: vm.activity == .notice ? 14 : 9, y: 2)
         .onDrop(of: [UTType.fileURL], isTargeted: $vm.isDropTargeted) { providers in
             vm.shelf.add(providers)
             vm.tab = .shelf
@@ -38,6 +48,7 @@ struct NotchView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(.spring(response: 0.44, dampingFraction: 0.78), value: vm.isOpen)
+        .animation(.spring(response: 0.44, dampingFraction: 0.78), value: vm.banner)
         .animation(.spring(response: 0.4, dampingFraction: 0.82), value: vm.activity)
         .environment(\.colorScheme, .dark)
     }
@@ -51,7 +62,7 @@ struct NotchBackground: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            if vm.isOpen && vm.style != .midnight {
+            if vm.isExpanded && vm.style != .midnight {
                 if vm.style == .aurora {
                     // Saturated color under the glass, plus a dark base so it never washes out.
                     Color.black.opacity(0.55)
@@ -75,7 +86,7 @@ struct NotchBackground: View {
             } else {
                 Color.black
             }
-            if vm.isOpen && vm.isDropTargeted {
+            if vm.isExpanded && vm.isDropTargeted {
                 shape.fill(Color.accentColor.opacity(0.22))
             }
         }
@@ -112,6 +123,24 @@ struct CollapsedNotchContent: View {
                 .symbolEffect(.pulse)
         case .recording:
             RecordingDot()
+        case .hud:
+            if let hud = vm.hud {
+                Image(systemName: hud.symbol)
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(.white)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+        case .notice:
+            if let notice = vm.notice {
+                Group {
+                    if let icon = notice.icon {
+                        Image(nsImage: icon).resizable().frame(width: 20, height: 20)
+                    } else {
+                        Image(systemName: "bell.fill").foregroundStyle(notice.color)
+                    }
+                }
+                .symbolEffect(.bounce, value: notice.id)
+            }
         case .none:
             EmptyView()
         }
@@ -140,6 +169,37 @@ struct CollapsedNotchContent: View {
                     .animation(.snappy, value: n)
             } else {
                 RecordingClock(start: vm.capture.recordingStart)
+            }
+        case .hud:
+            if let hud = vm.hud {
+                HStack(spacing: 6) {
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(.white.opacity(0.18))
+                            Capsule()
+                                .fill(LinearGradient(colors: hud.colors, startPoint: .leading, endPoint: .trailing))
+                                .frame(width: max(5, geo.size.width * (hud.muted ? 0 : hud.value)))
+                                .shadow(color: hud.colors[0].opacity(0.8), radius: 4)
+                        }
+                    }
+                    .frame(width: 58, height: 5)
+                    Text("\(Int(((hud.muted ? 0 : hud.value) * 100).rounded()))")
+                        .font(.system(size: 10.5, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.85))
+                        .frame(width: 22, alignment: .trailing)
+                        .contentTransition(.numericText())
+                }
+                .animation(.spring(response: 0.25, dampingFraction: 0.85), value: hud.value)
+            }
+        case .notice:
+            if let notice = vm.notice {
+                Text("\(notice.count)")
+                    .font(.system(size: 11, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .frame(minWidth: 20, minHeight: 18)
+                    .background(Capsule().fill(Color.red))
+                    .shadow(color: notice.color, radius: 6)
             }
         case .none:
             EmptyView()
@@ -180,9 +240,9 @@ struct OpenNotchContent: View {
                 switch vm.tab {
                 case .home: HomeTab(media: vm.media)
                 case .system: SystemTab(sys: vm.system, battery: vm.battery)
-                case .controls: ControlsTab(controls: vm.controls, audio: vm.audio)
+                case .controls: ControlsTab(controls: vm.controls, audio: vm.audio, meter: vm.meter, picker: vm.colorPicker)
                 case .capture: CaptureTab(capture: vm.capture, audio: vm.audio)
-                case .calendar: CalendarTab(calendar: vm.calendar)
+                case .calendar: TodayTab(calendar: vm.calendar, weather: vm.weather, prayers: vm.prayers)
                 case .shelf: ShelfTab(shelf: vm.shelf, isTargeted: vm.isDropTargeted)
                 case .clipboard: ClipboardTab(store: vm.clipboard)
                 case .timer: TimerTab(timer: vm.timer)
@@ -261,6 +321,14 @@ struct SettingsMenu: View {
             }
             .pickerStyle(.inline)
             Divider()
+            Toggle("Volume & Brightness HUD", isOn: $vm.hudEnabled)
+            Toggle("Glow on New Notifications", isOn: $vm.glowEnabled)
+            Toggle("Meeting Alerts", isOn: $vm.meetingAlerts)
+            Toggle("AirPods & Headphones Card", isOn: $vm.deviceBanners)
+            Menu("Prayer Times") {
+                PrayerSettings(prayers: vm.prayers)
+            }
+            Divider()
             Toggle("Launch at Login", isOn: Binding(
                 get: { launchAtLogin },
                 set: { on in
@@ -271,7 +339,7 @@ struct SettingsMenu: View {
                         NSSound.beep()
                     }
                 }))
-            Text("Open anywhere: ⌃⌥Space")
+            Text("⌃⌥Space  open  ·  ⌃⌥R  record  ·  ⌃⌥C  pick color")
             Divider()
             Button("Quit Halo") { NSApp.terminate(nil) }
         } label: {
@@ -283,5 +351,18 @@ struct SettingsMenu: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
+    }
+}
+
+struct PrayerSettings: View {
+    @ObservedObject var prayers: PrayerStore
+
+    var body: some View {
+        Toggle("Alert at Prayer Time", isOn: $prayers.alertsEnabled)
+        Picker("Method", selection: $prayers.method) {
+            ForEach(PrayerMethod.allCases) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.inline)
+        Toggle("Hanafi Asr", isOn: $prayers.hanafi)
     }
 }

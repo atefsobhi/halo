@@ -8,6 +8,8 @@ struct CalendarEvent: Identifiable {
     let end: Date
     let isAllDay: Bool
     let color: NSColor
+    /// Zoom / Meet / Teams / Webex / FaceTime link found in the event, if any.
+    let link: URL?
 
     var timeText: String {
         let now = Date()
@@ -33,6 +35,9 @@ final class CalendarStore: ObservableObject {
 
     @Published private(set) var events: [CalendarEvent] = []
     @Published private(set) var access: Access = .unknown
+    /// Called once per event, about 5 minutes before it starts.
+    var onUpcoming: ((CalendarEvent) -> Void)?
+    private var alerted = Set<String>()
     private let store = EKEventStore()
     private var timer: Timer?
 
@@ -49,7 +54,7 @@ final class CalendarStore: ObservableObject {
         NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: store, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reload() }
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.reload() }
         }
     }
@@ -81,7 +86,26 @@ final class CalendarStore: ObservableObject {
                               start: $0.startDate,
                               end: $0.endDate,
                               isAllDay: $0.isAllDay,
-                              color: $0.calendar?.color ?? .systemBlue)
+                              color: $0.calendar?.color ?? .systemBlue,
+                              link: Self.meetingLink($0))
             }
+        for event in events where !event.isAllDay && !alerted.contains(event.id) {
+            let lead = event.start.timeIntervalSince(now)
+            if lead > 0 && lead <= 5 * 60 + 30 {
+                alerted.insert(event.id)
+                onUpcoming?(event)
+            }
+        }
+    }
+
+    private static func meetingLink(_ event: EKEvent) -> URL? {
+        let pattern = #"https?://[^\s<>"]*(zoom\.us|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com|whereby\.com|facetime\.apple\.com|meet\.jit\.si)[^\s<>"]*"#
+        let texts = [event.url?.absoluteString, event.location, event.notes].compactMap { $0 }
+        for text in texts {
+            if let range = text.range(of: pattern, options: .regularExpression) {
+                return URL(string: String(text[range]))
+            }
+        }
+        return nil
     }
 }

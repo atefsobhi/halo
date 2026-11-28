@@ -26,6 +26,12 @@
     <string>Halo shows your next events in the notch.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>Halo shows and toggles Bluetooth from the notch.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Halo shows a live level meter when you test your microphone.</string>
+    <key>NSLocationUsageDescription</key>
+    <string>Halo uses your city for the weather and prayer times.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Halo uses your city for the weather and prayer times.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Halo shows and controls what's playing in Music and Spotify.</string>
 </dict>

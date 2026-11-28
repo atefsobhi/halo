@@ -22,7 +22,8 @@ struct ShelfTab: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
                         ForEach(shelf.items, id: \.self) { url in
-                            FileTile(url: url) { shelf.remove(url) }
+                            FileTile(url: url, isWorking: shelf.working.contains(url),
+                                     onConvert: { shelf.convert(url, $0) }) { shelf.remove(url) }
                         }
                     }
                     .padding(.vertical, 4)
@@ -40,6 +41,8 @@ struct ShelfTab: View {
 
 struct FileTile: View {
     let url: URL
+    var isWorking = false
+    var onConvert: (FileConverter.Action) -> Void = { _ in }
     let onRemove: () -> Void
     @State private var hover = false
 
@@ -54,6 +57,36 @@ struct FileTile: View {
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(hover ? 0.11 : 0.05)))
+        .overlay {
+            if isWorking {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.black.opacity(0.55))
+                    ProgressView().controlSize(.small)
+                }
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if hover && !isWorking {
+                Menu {
+                    ForEach(FileConverter.actions(for: url), id: \.self) { action in
+                        Button { onConvert(action) } label: { Label(action.title, systemImage: action.symbol) }
+                    }
+                } label: {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 20, height: 20)
+                        .background(Circle().fill(LinearGradient(colors: [.purple, .pink], startPoint: .topLeading, endPoint: .bottomTrailing)))
+                        .shadow(color: .pink.opacity(0.6), radius: 4)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .offset(x: -5, y: -5)
+                .help("Convert")
+            }
+        }
         .overlay(alignment: .topTrailing) {
             if hover {
                 Button(action: onRemove) {
@@ -70,6 +103,12 @@ struct FileTile: View {
         .onDrag { NSItemProvider(object: url as NSURL) }
         .onTapGesture(count: 2) { NSWorkspace.shared.open(url) }
         .contextMenu {
+            Menu("Convert") {
+                ForEach(FileConverter.actions(for: url), id: \.self) { action in
+                    Button { onConvert(action) } label: { Label(action.title, systemImage: action.symbol) }
+                }
+            }
+            Divider()
             Button("Open") { NSWorkspace.shared.open(url) }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             Divider()
@@ -172,7 +211,7 @@ struct TimerTab: View {
     @ObservedObject var timer: FocusTimer
 
     var body: some View {
-        HStack(spacing: 30) {
+        HStack(spacing: 22) {
             ZStack {
                 Circle().stroke(.white.opacity(0.1), lineWidth: 10)
                 Circle()
@@ -180,10 +219,11 @@ struct TimerTab: View {
                     .stroke(AngularGradient(colors: [.orange, .pink, .orange], center: .center),
                             style: StrokeStyle(lineWidth: 10, lineCap: .round))
                     .rotationEffect(.degrees(-90))
+                    .shadow(color: .orange.opacity(0.6), radius: 8)
                     .animation(.linear(duration: 0.3), value: timer.remaining)
                 VStack(spacing: 2) {
                     Text(FocusTimer.format(timer.remaining))
-                        .font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit())
+                        .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
                         .contentTransition(.numericText(countsDown: true))
                         .animation(.snappy, value: timer.remaining)
                     Text(timer.stateLabel)
@@ -191,9 +231,9 @@ struct TimerTab: View {
                         .foregroundStyle(.white.opacity(0.5))
                 }
             }
-            .frame(width: 148, height: 148)
+            .frame(width: 140, height: 140)
 
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 Text("Focus session")
                     .font(.system(size: 17, weight: .bold))
                 HStack(spacing: 8) {
@@ -211,8 +251,67 @@ struct TimerTab: View {
                     }
                     PillButton(title: "Reset", symbol: "arrow.counterclockwise") { timer.reset() }
                 }
+                VStack(alignment: .leading, spacing: 4) {
+                    OptionChip(title: "Do Not Disturb while focusing", symbol: "moon.fill", isOn: timer.dndEnabled, tint: .indigo) {
+                        timer.dndEnabled.toggle()
+                    }
+                    if timer.dndEnabled && !timer.shortcutsReady {
+                        Button { timer.openShortcutsApp() } label: {
+                            Text("Needs 2 shortcuts: “\(FocusTimer.shortcutOn)” and “\(FocusTimer.shortcutOff)” (Set Focus › Do Not Disturb). Open Shortcuts ›")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.6))
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .buttonStyle(.plain)
+                        .frame(maxWidth: 300, alignment: .leading)
+                    }
+                }
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            FocusStats(timer: timer)
+                .frame(width: 196)
+        }
+        .onAppear { if timer.dndEnabled { timer.checkShortcuts() } }
+    }
+}
+
+struct FocusStats: View {
+    @ObservedObject var timer: FocusTimer
+
+    var body: some View {
+        GlassCard(tint: .orange) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Today").font(.system(size: 11, weight: .bold)).foregroundStyle(.white.opacity(0.6))
+                Text(FocusTimer.minutesText(timer.todayMinutes))
+                    .font(.system(size: 24, weight: .heavy, design: .rounded))
+                    .foregroundStyle(LinearGradient(colors: [.orange, .pink], startPoint: .leading, endPoint: .trailing))
+                Text("\(timer.todaySessions) session\(timer.todaySessions == 1 ? "" : "s") completed")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.6))
+                Spacer(minLength: 4)
+                let top = max(timer.week.map(\.minutes).max() ?? 0, 25)
+                HStack(alignment: .bottom, spacing: 6) {
+                    ForEach(timer.week) { day in
+                        VStack(spacing: 3) {
+                            Capsule()
+                                .fill(day.isToday
+                                      ? AnyShapeStyle(LinearGradient(colors: [.orange, .pink], startPoint: .top, endPoint: .bottom))
+                                      : AnyShapeStyle(Color.white.opacity(day.minutes > 0 ? 0.45 : 0.12)))
+                                .frame(width: 14, height: max(4, 58 * day.minutes / top))
+                                .shadow(color: day.isToday ? .orange.opacity(0.6) : .clear, radius: 5)
+                            Text(day.label)
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.white.opacity(day.isToday ? 0.9 : 0.45))
+                        }
+                        .help("\(Int(day.minutes.rounded())) min")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+            .padding(12)
+            .frame(maxHeight: .infinity, alignment: .topLeading)
         }
     }
 }

@@ -18,7 +18,6 @@ final class QuickControls: ObservableObject {
     @Published private(set) var volume: Double = 0.5
     @Published private(set) var muted = false
     @Published private(set) var brightness: Double?
-    @Published private(set) var pickedColor: NSColor?
 
     private var awakeAssertion: IOPMAssertionID = 0
     private var lastVolumeSend = Date.distantPast
@@ -48,7 +47,7 @@ final class QuickControls: ObservableObject {
             volume = Double(v.int32Value) / 100
         }
         muted = Self.script("output muted of (get volume settings)")?.booleanValue ?? false
-        brightness = Self.readBrightness()
+        brightness = Brightness.read().map(Double.init)
     }
 
     // MARK: Toggles
@@ -152,28 +151,15 @@ final class QuickControls: ObservableObject {
 
     func setBrightness(_ value: Double, commit: Bool) {
         brightness = value
-        guard commit || Date().timeIntervalSince(lastBrightnessSend) > 0.03,
-              let set = Self.dsSet, let display = Self.builtinDisplay else { return }
+        guard commit || Date().timeIntervalSince(lastBrightnessSend) > 0.03 else { return }
         lastBrightnessSend = Date()
-        _ = set(display, Float(value))
+        Brightness.set(Float(value))
     }
 
     // MARK: Actions
 
     func screenshot() {
         NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Screenshot.app"))
-    }
-
-    func pickColor() {
-        NSColorSampler().show { [weak self] color in
-            guard let color else { return }
-            MainActor.assumeIsolated {
-                self?.pickedColor = color
-                let pb = NSPasteboard.general
-                pb.clearContents()
-                pb.setString(color.hexString, forType: .string)
-            }
-        }
     }
 
     func lockScreen() {
@@ -203,8 +189,6 @@ final class QuickControls: ObservableObject {
     // Private system functions, loaded at runtime so the app still runs if they disappear.
     private typealias BTGet = @convention(c) () -> Int32
     private typealias BTSet = @convention(c) (Int32) -> Void
-    private typealias DSGet = @convention(c) (UInt32, UnsafeMutablePointer<Float>) -> Int32
-    private typealias DSSet = @convention(c) (UInt32, Float) -> Int32
     private typealias LockFn = @convention(c) () -> Void
 
     private static func symbol<T>(_ lib: String, _ name: String, as type: T.Type) -> T? {
@@ -213,27 +197,13 @@ final class QuickControls: ObservableObject {
     }
 
     private static let bluetoothLib = "/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth"
-    private static let displayLib = "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices"
     private static let loginLib = "/System/Library/PrivateFrameworks/login.framework/Versions/Current/login"
 
     private static let btGet = symbol(bluetoothLib, "IOBluetoothPreferenceGetControllerPowerState", as: BTGet.self)
     private static let btSet = symbol(bluetoothLib, "IOBluetoothPreferenceSetControllerPowerState", as: BTSet.self)
-    private static let dsGet = symbol(displayLib, "DisplayServicesGetBrightness", as: DSGet.self)
-    private static let dsSet = symbol(displayLib, "DisplayServicesSetBrightness", as: DSSet.self)
     private static let lockFn = symbol(loginLib, "SACLockScreenImmediate", as: LockFn.self)
 
-    private static var builtinDisplay: CGDirectDisplayID? {
-        var ids = [CGDirectDisplayID](repeating: 0, count: 8)
-        var count: UInt32 = 0
-        CGGetOnlineDisplayList(8, &ids, &count)
-        return ids.prefix(Int(count)).first { CGDisplayIsBuiltin($0) != 0 }
-    }
 
-    private static func readBrightness() -> Double? {
-        guard let get = dsGet, let display = builtinDisplay else { return nil }
-        var value: Float = 0
-        return get(display, &value) == 0 ? Double(value) : nil
-    }
 }
 
 extension NSColor {

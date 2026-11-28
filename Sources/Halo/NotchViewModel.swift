@@ -12,7 +12,7 @@ enum NotchTab: String, CaseIterable, Identifiable {
         case .system: return "cpu.fill"
         case .controls: return "switch.2"
         case .capture: return "camera.viewfinder"
-        case .calendar: return "calendar"
+        case .calendar: return "sun.horizon.fill"
         case .shelf: return "tray.full.fill"
         case .clipboard: return "list.clipboard.fill"
         case .timer: return "timer"
@@ -26,7 +26,7 @@ enum NotchTab: String, CaseIterable, Identifiable {
         case .system: return "System"
         case .controls: return "Controls"
         case .capture: return "Capture"
-        case .calendar: return "Calendar"
+        case .calendar: return "Today"
         case .shelf: return "Shelf"
         case .clipboard: return "Clipboard"
         case .timer: return "Focus"
@@ -72,7 +72,70 @@ enum NotchStyle: String, CaseIterable {
 
 /// What the closed notch shows on its "ears".
 enum LiveActivity: Equatable {
-    case none, charging, timer, music, recording
+    case none, charging, timer, music, recording, hud, notice
+}
+
+/// Volume / brightness level shown in the closed notch for a moment.
+struct HUDState: Equatable {
+    enum Kind { case volume, brightness }
+    let kind: Kind
+    let value: Double
+    let muted: Bool
+
+    var symbol: String {
+        switch kind {
+        case .brightness: return value < 0.35 ? "sun.min.fill" : "sun.max.fill"
+        case .volume:
+            if muted || value < 0.01 { return "speaker.slash.fill" }
+            if value < 0.34 { return "speaker.wave.1.fill" }
+            if value < 0.67 { return "speaker.wave.2.fill" }
+            return "speaker.wave.3.fill"
+        }
+    }
+
+    var colors: [Color] {
+        kind == .volume ? [Color(red: 1, green: 0.35, blue: 0.6), Color(red: 0.6, green: 0.35, blue: 1)]
+                        : [Color(red: 1, green: 0.8, blue: 0.2), Color(red: 1, green: 0.5, blue: 0.2)]
+    }
+}
+
+/// A new badge on an app in the Dock: the notch glows in that app's color.
+struct Notice: Equatable {
+    let id = UUID()
+    let appName: String
+    let icon: NSImage?
+    let color: Color
+    let count: Int
+    static func == (a: Notice, b: Notice) -> Bool { a.id == b.id }
+}
+
+/// A card that drops out of the notch on its own (AirPods, meeting, prayer, color picker).
+struct NotchBanner: Identifiable, Equatable {
+    enum Kind {
+        case device(name: String, symbol: String, levels: BluetoothBattery.Levels?)
+        case meeting(CalendarEvent)
+        case prayer(Prayer)
+        case colorLive
+        case colorPicked
+    }
+
+    var id = UUID()
+    let kind: Kind
+    let size: CGSize
+
+    static func == (a: NotchBanner, b: NotchBanner) -> Bool { a.id == b.id }
+
+    var palette: [Color] {
+        func c(_ r: Double, _ g: Double, _ b: Double) -> Color { Color(red: r, green: g, blue: b) }
+        let three: [Color]
+        switch kind {
+        case .device: three = [c(0.2, 0.55, 1), c(0.6, 0.85, 1), c(0.45, 0.35, 1)]
+        case .meeting: three = NotchTab.calendar.colors
+        case .prayer: three = [c(0.1, 0.75, 0.55), c(0.95, 0.75, 0.3), c(0.2, 0.5, 0.9)]
+        case .colorLive, .colorPicked: three = [c(1, 0.3, 0.5), c(0.3, 0.6, 1), c(1, 0.8, 0.2)]
+        }
+        return [three[0], three[1], three[2], three[1], three[2], three[0], three[2], three[0], three[1]]
+    }
 }
 
 @MainActor
@@ -87,6 +150,20 @@ final class NotchViewModel: ObservableObject {
     @Published var style: NotchStyle {
         didSet { UserDefaults.standard.set(style.rawValue, forKey: "halo.style") }
     }
+    @Published private(set) var banner: NotchBanner?
+    @Published private(set) var hud: HUDState?
+    @Published private(set) var notice: Notice?
+
+    // Settings
+    @Published var hudEnabled: Bool { didSet { UserDefaults.standard.set(hudEnabled, forKey: "halo.hud") } }
+    @Published var glowEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(glowEnabled, forKey: "halo.glow")
+            badges.isEnabled = glowEnabled
+        }
+    }
+    @Published var meetingAlerts: Bool { didSet { UserDefaults.standard.set(meetingAlerts, forKey: "halo.meetings") } }
+    @Published var deviceBanners: Bool { didSet { UserDefaults.standard.set(deviceBanners, forKey: "halo.devices") } }
 
     let openSize = CGSize(width: 800, height: 272)
 
@@ -100,12 +177,28 @@ final class NotchViewModel: ObservableObject {
     let controls = QuickControls()
     let capture = CaptureManager()
     let audio = AudioDevices()
+    let meter = MicMeter()
+    let weather = WeatherService()
+    let prayers = PrayerStore()
+    let colorPicker = ColorPicker()
+    let badges = BadgeWatcher()
+    let hudMonitor = HUDMonitor()
 
+    /// Set by the controller while the mouse is over a banner, so it stays.
+    var bannerHovered = false
+    private var bannerWork: DispatchWorkItem?
+    private var hudWork: DispatchWorkItem?
+    private var noticeWork: DispatchWorkItem?
     private var bag = Set<AnyCancellable>()
 
     init(notchSize: CGSize) {
         self.notchSize = notchSize
-        style = NotchStyle(rawValue: UserDefaults.standard.string(forKey: "halo.style") ?? "") ?? .aurora
+        let d = UserDefaults.standard
+        style = NotchStyle(rawValue: d.string(forKey: "halo.style") ?? "") ?? .aurora
+        hudEnabled = d.object(forKey: "halo.hud") as? Bool ?? true
+        glowEnabled = d.bool(forKey: "halo.glow")
+        meetingAlerts = d.object(forKey: "halo.meetings") as? Bool ?? true
+        deviceBanners = d.object(forKey: "halo.devices") as? Bool ?? true
 
         // The closed notch and the background depend on these, so re-render when they change.
         let forward: (()) -> Void = { [weak self] _ in self?.objectWillChange.send() }
@@ -113,25 +206,127 @@ final class NotchViewModel: ObservableObject {
         battery.objectWillChange.sink(receiveValue: forward).store(in: &bag)
         timer.objectWillChange.sink(receiveValue: forward).store(in: &bag)
         capture.objectWillChange.sink(receiveValue: forward).store(in: &bag)
+        colorPicker.objectWillChange.sink(receiveValue: forward).store(in: &bag)
+
+        badges.isEnabled = glowEnabled
+        if let place = weather.place { prayers.update(lat: place.lat, lon: place.lon) }
+        weather.onPlaceChange = { [weak self] place in self?.prayers.update(lat: place.lat, lon: place.lon) }
+        audio.onDefaultInputChange = { [weak self] in self?.meter.restartIfRunning() }
     }
 
     var activity: LiveActivity {
         if capture.isBusy { return .recording }
+        if hud != nil { return .hud }
+        if notice != nil { return .notice }
         if battery.showChargingBadge { return .charging }
         if timer.isActive { return .timer }
         if media.isPlaying && media.hasTrack { return .music }
         return .none
     }
 
+    /// Open, or showing a banner: either way the notch is big.
+    var isExpanded: Bool { isOpen || banner != nil }
+
     /// Aurora colors: the album cover on Now Playing, the tab's own colors elsewhere.
     var auroraPalette: [Color] {
+        if !isOpen, let banner { return banner.palette }
         if tab == .home, media.palette.count == 9 { return media.palette }
         return tab.palette
     }
 
-    var earWidth: CGFloat { activity == .none ? 0 : max(notchSize.height + 18, 52) }
+    /// Soft colored glow under the closed notch.
+    var glowColor: Color? {
+        guard !isExpanded else { return nil }
+        switch activity {
+        case .music: return media.accent
+        case .notice: return notice?.color
+        case .recording: return .red
+        default: return nil
+        }
+    }
+
+    var earWidth: CGFloat {
+        switch activity {
+        case .none: return 0
+        case .hud: return 104
+        default: return max(notchSize.height + 18, 52)
+        }
+    }
+
     var collapsedSize: CGSize { CGSize(width: notchSize.width + earWidth * 2, height: notchSize.height) }
-    var currentSize: CGSize { isOpen ? openSize : collapsedSize }
-    var topRadius: CGFloat { isOpen ? Self.openTopRadius : Self.closedTopRadius }
-    var bottomRadius: CGFloat { isOpen ? 34 : 11 }
+    var currentSize: CGSize {
+        if isOpen { return openSize }
+        if let banner { return banner.size }
+        return collapsedSize
+    }
+    var topRadius: CGFloat { isExpanded ? Self.openTopRadius : Self.closedTopRadius }
+    var bottomRadius: CGFloat { isExpanded ? 34 : 11 }
+
+    // MARK: Banners
+
+    func showBanner(_ kind: NotchBanner.Kind, duration: TimeInterval?) {
+        let new = NotchBanner(kind: kind, size: bannerSize(for: kind))
+        banner = new
+        bannerWork?.cancel()
+        if let duration { scheduleBannerDismiss(new.id, after: duration) }
+    }
+
+    /// Swaps the content of the banner on screen (e.g. AirPods battery arrived) without restarting it.
+    func updateBanner(_ id: UUID, kind: NotchBanner.Kind) {
+        guard let current = banner, current.id == id else { return }
+        banner = NotchBanner(id: id, kind: kind, size: current.size)
+    }
+
+    func dismissBanner() {
+        bannerWork?.cancel()
+        banner = nil
+        bannerHovered = false
+    }
+
+    private func scheduleBannerDismiss(_ id: UUID, after seconds: TimeInterval) {
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.banner?.id == id else { return }
+                if self.bannerHovered {
+                    self.scheduleBannerDismiss(id, after: 1.5)
+                } else {
+                    self.banner = nil
+                }
+            }
+        }
+        bannerWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    private func bannerSize(for kind: NotchBanner.Kind) -> CGSize {
+        let h = notchSize.height
+        switch kind {
+        case .device: return CGSize(width: 460, height: h + 92)
+        case .meeting: return CGSize(width: 520, height: h + 100)
+        case .prayer: return CGSize(width: 440, height: h + 84)
+        case .colorLive: return CGSize(width: 460, height: h + 104)
+        case .colorPicked: return CGSize(width: 520, height: h + 120)
+        }
+    }
+
+    // MARK: HUD and notices
+
+    func showHUD(_ kind: HUDState.Kind, value: Double, muted: Bool) {
+        guard hudEnabled, !isExpanded else { return }
+        hud = HUDState(kind: kind, value: value, muted: muted)
+        hudWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.hud = nil } }
+        hudWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
+    }
+
+    func showNotice(appName: String, appURL: URL?, count: Int) {
+        let icon = appURL.map { NSWorkspace.shared.icon(forFile: $0.path) }
+        let color = icon?.averageColor.map { Color(nsColor: $0.saturated) } ?? .blue
+        notice = Notice(appName: appName, icon: icon, color: color, count: count)
+        noticeWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.notice = nil } }
+        noticeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
+    }
 }

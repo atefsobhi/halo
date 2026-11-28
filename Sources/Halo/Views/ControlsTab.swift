@@ -3,6 +3,8 @@ import SwiftUI
 struct ControlsTab: View {
     @ObservedObject var controls: QuickControls
     @ObservedObject var audio: AudioDevices
+    @ObservedObject var meter: MicMeter
+    @ObservedObject var picker: ColorPicker
 
     private let columns = Array(repeating: GridItem(.fixed(132), spacing: 9), count: 3)
 
@@ -45,6 +47,7 @@ struct ControlsTab: View {
                     DeviceMenu(devices: audio.inputs, current: audio.currentInput, input: true,
                                tint: Color(red: 1, green: 0.45, blue: 0.3)) { audio.select($0, input: true) }
                 }
+                MicMeterRow(meter: meter)
                 if let brightness = controls.brightness {
                     ControlSlider(symbol: "sun.max.fill", value: brightness,
                                   colors: [Color(red: 1, green: 0.75, blue: 0.15), Color(red: 1, green: 0.45, blue: 0.2)],
@@ -54,13 +57,14 @@ struct ControlsTab: View {
                 }
                 HStack(spacing: 8) {
                     ActionButton(title: "Pick Color", symbol: "eyedropper.halffull",
-                                 tint: controls.pickedColor.map { Color(nsColor: $0) } ?? .pink) { controls.pickColor() }
-                        .help(controls.pickedColor.map { "\($0.hexString) copied" } ?? "Copies the hex code")
+                                 tint: picker.history.first.map { Color(nsColor: $0.vivid) } ?? .pink) { picker.start() }
+                        .help("Live picker with magnifier · ⌃⌥C")
                     ActionButton(title: "Lock", symbol: "lock.fill", tint: .orange) { controls.lockScreen() }
                     ActionButton(title: "Activity", symbol: "waveform.path.ecg", tint: .green) { controls.openActivityMonitor() }
                 }
             }
             .onAppear { audio.refresh() }
+            .onDisappear { meter.stop() }
         }
         .onAppear { controls.refresh() }
     }
@@ -239,12 +243,12 @@ struct ActionButton: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 5) {
+            VStack(spacing: 3) {
                 Image(systemName: symbol)
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(tint)
                     .shadow(color: tint.opacity(0.7), radius: hover ? 8 : 4)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 34, height: 34)
                     .background(Circle().fill(tint.opacity(hover ? 0.28 : 0.16)))
                     .overlay(Circle().strokeBorder(tint.opacity(0.45), lineWidth: 0.8))
                 Text(title)
@@ -257,5 +261,48 @@ struct ActionButton: View {
         }
         .buttonStyle(PressableStyle())
         .onHover { hover = $0 }
+    }
+}
+
+/// "Test mic" button with a live LED-style level meter.
+struct MicMeterRow: View {
+    @ObservedObject var meter: MicMeter
+    private let segments = 22
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { meter.toggle() } label: {
+                Label(meter.isRunning ? "Stop" : "Test mic", systemImage: meter.isRunning ? "stop.fill" : "waveform")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .padding(.horizontal, 9)
+                    .frame(height: 22)
+                    .background(Capsule().fill(meter.isRunning ? Color.red.opacity(0.6) : Color.white.opacity(0.1)))
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.2), lineWidth: 0.7))
+            }
+            .buttonStyle(PressableStyle())
+            if meter.denied {
+                Text("Microphone access is off in System Settings")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.6))
+            } else {
+                HStack(spacing: 2) {
+                    ForEach(0..<segments, id: \.self) { i in
+                        let lit = meter.isRunning && Double(i) / Double(segments) < meter.level
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(lit ? color(for: i) : Color.white.opacity(0.1))
+                            .shadow(color: lit ? color(for: i).opacity(0.8) : .clear, radius: 3)
+                    }
+                }
+                .frame(height: 12)
+                .animation(.linear(duration: 0.05), value: meter.level)
+            }
+        }
+    }
+
+    private func color(for i: Int) -> Color {
+        let f = Double(i) / Double(segments)
+        if f > 0.82 { return .red }
+        if f > 0.62 { return .yellow }
+        return .green
     }
 }

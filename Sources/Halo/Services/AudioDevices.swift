@@ -6,6 +6,11 @@ struct AudioDevice: Identifiable, Hashable {
     let name: String
     let transport: UInt32
 
+    var isWireless: Bool {
+        transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+            || name.lowercased().contains("airpods") || name.lowercased().contains("beats")
+    }
+
     /// "MacBook Pro Speakers" → "Speakers", so it fits in a chip.
     var shortName: String {
         for prefix in ["MacBook Pro ", "MacBook Air ", "MacBook ", "iMac ", "Mac Studio ", "Mac mini "] where name.hasPrefix(prefix) {
@@ -40,6 +45,11 @@ final class AudioDevices: ObservableObject {
     @Published private(set) var defaultOutput: AudioDeviceID = 0
     @Published private(set) var defaultInput: AudioDeviceID = 0
 
+    /// A new output appeared (AirPods, headphones…).
+    var onOutputConnected: ((AudioDevice) -> Void)?
+    var onDefaultInputChange: (() -> Void)?
+    private var knownOutputs: Set<AudioDeviceID>?
+
     private static let system = AudioObjectID(kAudioObjectSystemObject)
 
     init() {
@@ -62,7 +72,17 @@ final class AudioDevices: ObservableObject {
         outputs = all.filter { Self.channels($0.id, scope: kAudioObjectPropertyScopeOutput) > 0 }
         inputs = all.filter { Self.channels($0.id, scope: kAudioObjectPropertyScopeInput) > 0 }
         defaultOutput = Self.defaultDevice(kAudioHardwarePropertyDefaultOutputDevice)
-        defaultInput = Self.defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
+        let newInput = Self.defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
+        if newInput != defaultInput, defaultInput != 0 { onDefaultInputChange?() }
+        defaultInput = newInput
+
+        let ids = Set(outputs.map(\.id))
+        if let known = knownOutputs {
+            for device in outputs where !known.contains(device.id) && device.isWireless {
+                onOutputConnected?(device)
+            }
+        }
+        knownOutputs = ids
     }
 
     func select(_ device: AudioDevice, input: Bool) {

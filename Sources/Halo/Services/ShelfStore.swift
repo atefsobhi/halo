@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 @MainActor
 final class ShelfStore: ObservableObject {
     @Published private(set) var items: [URL] = []
+    /// Files currently being converted.
+    @Published private(set) var working: Set<URL> = []
     private let key = "halo.shelf"
 
     init() {
@@ -30,6 +32,19 @@ final class ShelfStore: ObservableObject {
         guard !items.contains(url) else { return }
         items.append(url)
         save()
+    }
+
+    func convert(_ url: URL, _ action: FileConverter.Action) {
+        working.insert(url)
+        Task { [weak self] in
+            do {
+                let out = try await FileConverter.run(action, on: url)
+                self?.append(out)
+            } catch {
+                NSSound.beep()
+            }
+            self?.working.remove(url)
+        }
     }
 
     func remove(_ url: URL) {

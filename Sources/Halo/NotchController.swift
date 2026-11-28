@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import Combine
 import SwiftUI
 
 enum NotchGeometry {
@@ -47,7 +48,9 @@ final class NotchController {
     private var peekID = 0
     private var hotKey: HotKey?
     private var recordKey: HotKey?
+    private var colorKey: HotKey?
     private var monitors: [Any] = []
+    private var bag = Set<AnyCancellable>()
     private let windowSize = CGSize(width: 940, height: 380)
 
     init() {
@@ -82,7 +85,12 @@ final class NotchController {
             let command = note.object as? String ?? ""
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if let tab = NotchTab(rawValue: command) { self.peek(tab: tab, seconds: 30) } else { self.close() }
+                if let tab = NotchTab(rawValue: command) {
+                    self.peek(tab: tab, seconds: 30)
+                } else if !self.demo(command) {
+                    self.vm.dismissBanner()
+                    self.close()
+                }
             }
         }
 
@@ -107,6 +115,8 @@ final class NotchController {
             self.peek(tab: .capture, seconds: 4)
         }
 
+        wireFeatures()
+
         if let m = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
             guard let self, event.keyCode == UInt16(kVK_Escape), self.vm.isOpen else { return event }
             self.close()
@@ -119,6 +129,112 @@ final class NotchController {
                 self.close()
             }
         }) { monitors.append(m) }
+    }
+
+    /// Connects the services that pop things out of the notch on their own.
+    private func wireFeatures() {
+        colorKey = HotKey(keyCode: UInt32(kVK_ANSI_C), modifiers: UInt32(controlKey | optionKey)) { [weak self] in
+            self?.vm.colorPicker.start()
+        }
+
+        // Banners need clicks; the closed notch must let them through.
+        vm.$banner.sink { [weak self] banner in
+            guard let self else { return }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self.panel.ignoresMouseEvents = !(self.vm.isOpen || self.vm.banner != nil) }
+            }
+        }.store(in: &bag)
+
+        vm.hudMonitor.onChange = { [weak self] kind, value, muted in
+            self?.vm.showHUD(kind == .volume ? .volume : .brightness, value: value, muted: muted)
+        }
+
+        vm.badges.onBadge = { [weak self] name, url, count in
+            self?.vm.showNotice(appName: name, appURL: url, count: count)
+        }
+
+        vm.calendar.onUpcoming = { [weak self] event in
+            guard let self, self.vm.meetingAlerts, !self.vm.isOpen else { return }
+            NSSound(named: "Hero")?.play()
+            self.vm.showBanner(.meeting(event), duration: 25)
+        }
+
+        vm.prayers.onPrayerTime = { [weak self] prayer in
+            guard let self, !self.vm.isOpen else { return }
+            NSSound(named: "Glass")?.play()
+            self.vm.showBanner(.prayer(prayer), duration: 15)
+        }
+
+        vm.audio.onOutputConnected = { [weak self] device in
+            guard let self, self.vm.deviceBanners, !self.vm.isOpen else { return }
+            let symbol = device.symbol(input: false)
+            self.vm.showBanner(.device(name: device.name, symbol: symbol, levels: nil), duration: 6)
+            guard let id = self.vm.banner?.id else { return }
+            BluetoothBattery.fetch(deviceName: device.name) { [weak self] levels in
+                guard let levels else { return }
+                self?.vm.updateBanner(id, kind: .device(name: device.name, symbol: symbol, levels: levels))
+            }
+        }
+
+        vm.colorPicker.onStart = { [weak self] in
+            guard let self else { return }
+            self.close()
+            self.panel.sharingType = .none
+            self.vm.showBanner(.colorLive, duration: nil)
+        }
+        vm.colorPicker.onFinish = { [weak self] color in
+            guard let self else { return }
+            self.panel.sharingType = .readOnly
+            if color != nil {
+                self.vm.showBanner(.colorPicked, duration: 7)
+            } else {
+                self.vm.dismissBanner()
+            }
+        }
+    }
+
+    /// Dev-only previews of things that normally happen on their own.
+    private func demo(_ command: String) -> Bool {
+        switch command {
+        case "demo-device":
+            vm.showBanner(.device(name: "AirPods Pro", symbol: "airpodspro",
+                                  levels: .init(left: 82, right: 76, caseLevel: 45)), duration: 8)
+        case "demo-meeting":
+            let event = CalendarEvent(id: "demo", title: "Design review with the team", start: Date().addingTimeInterval(4 * 60),
+                                      end: Date().addingTimeInterval(34 * 60), isAllDay: false, color: .systemOrange,
+                                      link: URL(string: "https://meet.google.com/abc-defg-hij"))
+            vm.showBanner(.meeting(event), duration: 10)
+        case "demo-prayer":
+            vm.showBanner(.prayer(Prayer(name: "Maghrib", arabic: "المغرب", time: Date(), isPrayer: true)), duration: 8)
+        case "demo-hud":
+            vm.showHUD(.volume, value: 0.62, muted: false)
+        case "demo-notice":
+            vm.showNotice(appName: "Messages", appURL: URL(fileURLWithPath: "/System/Applications/Messages.app"), count: 3)
+        case "pick":
+            vm.colorPicker.start()
+        case "demo-convert":
+            for url in vm.shelf.items where FileConverter.actions(for: url).contains(.halfSize) {
+                vm.shelf.convert(url, .image(.jpeg))
+                vm.shelf.convert(url, .halfSize)
+            }
+        default:
+            return false
+        }
+        return true
+    }
+
+    /// Clicking a banner opens the tab it belongs to.
+    func openFromBanner(_ banner: NotchBanner) {
+        let tab: NotchTab?
+        switch banner.kind {
+        case .meeting, .prayer: tab = .calendar
+        case .device: tab = .controls
+        case .colorLive, .colorPicked: tab = nil
+        }
+        guard let tab else { return }
+        vm.dismissBanner()
+        vm.tab = tab
+        open()
     }
 
     // MARK: Window
@@ -138,7 +254,9 @@ final class NotchController {
         p.becomesKeyOnlyIfNeeded = true
         p.ignoresMouseEvents = true
 
-        let host = NotchHostingView(rootView: NotchView(vm: vm))
+        let host = NotchHostingView(rootView: NotchView(vm: vm, onBannerTap: { [weak self] banner in
+            self?.openFromBanner(banner)
+        }))
         host.sizingOptions = []
         p.contentView = host
         p.setFrame(panelFrame(), display: true)
@@ -169,6 +287,11 @@ final class NotchController {
                 height: vm.notchSize.height + 4)
     }
 
+    private func bannerRect() -> NSRect? {
+        guard let banner = vm.banner else { return nil }
+        return topRect(width: banner.size.width + 2 * NotchViewModel.openTopRadius + 16, height: banner.size.height + 12)
+    }
+
     private func openRect() -> NSRect {
         topRect(width: vm.openSize.width + 2 * NotchViewModel.openTopRadius + 16,
                 height: vm.openSize.height + 12)
@@ -178,10 +301,16 @@ final class NotchController {
 
     private func tick() {
         let mouse = NSEvent.mouseLocation
+        // A banner is showing: hovering keeps it, but doesn't open the full notch.
+        if !vm.isOpen, let rect = bannerRect() {
+            vm.bannerHovered = rect.contains(mouse)
+            cancelOpen()
+            return
+        }
         if vm.isOpen {
             let inside = openRect().contains(mouse)
             if inside { enteredSincePin = true }
-            let typing = panel.isKeyWindow && vm.tab == .notes
+            let typing = panel.isKeyWindow
             if inside || menuTracking || vm.isDropTargeted || typing || (pinned && !enteredSincePin) {
                 cancelClose()
             } else {
@@ -235,6 +364,7 @@ final class NotchController {
     func open() {
         cancelClose()
         guard !vm.isOpen else { return }
+        if vm.banner != nil && !vm.colorPicker.isPicking { vm.dismissBanner() }
         if vm.capture.isBusy { vm.tab = .capture }
         vm.isOpen = true
         panel.ignoresMouseEvents = false
@@ -246,7 +376,7 @@ final class NotchController {
         pinned = false
         guard vm.isOpen else { return }
         vm.isOpen = false
-        panel.ignoresMouseEvents = true
+        panel.ignoresMouseEvents = vm.banner == nil
         if panel.isKeyWindow { panel.resignKey() }
     }
 
