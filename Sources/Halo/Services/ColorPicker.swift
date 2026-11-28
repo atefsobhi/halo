@@ -95,6 +95,13 @@ final class ColorPicker: ObservableObject {
         copy(color, as: .hex)
     }
 
+    /// Sample picked color and history for screenshots; not saved.
+    func loadDemo() {
+        let hexes = ["#FF4F8B", "#8B5CF6", "#22D3EE", "#FBBF24", "#34D399", "#F97316", "#0EA5E9", "#E11D48"]
+        history = hexes.compactMap(NSColor.init(hex:))
+        picked = history.first
+    }
+
     private func finish(with color: NSColor) {
         picked = color
         history.removeAll { $0.hexString == color.hexString }

@@ -212,6 +212,15 @@ final class NotchController {
             vm.showNotice(appName: "Messages", appURL: URL(fileURLWithPath: "/System/Applications/Messages.app"), count: 3)
         case "pick":
             vm.colorPicker.start()
+        case "demo-data":
+            vm.media.loadDemo()
+            vm.weather.loadDemo()
+            vm.prayers.update(lat: 30.0444, lon: 31.2357)
+            vm.calendar.loadDemo()
+            vm.timer.loadDemo()
+            vm.colorPicker.loadDemo()
+        case "demo-color":
+            vm.showBanner(.colorPicked, duration: 10)
         case "demo-convert":
             for url in vm.shelf.items where FileConverter.actions(for: url).contains(.halfSize) {
                 vm.shelf.convert(url, .image(.jpeg))

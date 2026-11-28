@@ -39,6 +39,7 @@ final class MediaController: ObservableObject {
     private var positionDate = Date()
     private var artworkKey = ""
     private var lastVolumeSend = Date.distantPast
+    private var demoMode = false
 
     enum RepeatMode {
         case off, all, one
@@ -87,7 +88,7 @@ final class MediaController: ObservableObject {
     }
 
     private func apply(_ info: [AnyHashable: Any]?, from source: Player) {
-        guard let info else { return }
+        guard !demoMode, let info else { return }
         let state = (info["Player State"] as? String) ?? ""
         if state == "Stopped" {
             if player == source { clear() }
@@ -112,6 +113,7 @@ final class MediaController: ObservableObject {
 
     /// Reads exact state, position and artwork from whichever player is running.
     func refresh() {
+        guard !demoMode else { return }
         let running: [Player] = [.spotify, .music].filter(\.isRunning)
         var best: (Player, NSAppleEventDescriptor)?
         for p in running {
@@ -207,6 +209,39 @@ final class MediaController: ObservableObject {
         if run("tell application \"Music\" to set favorited of current track to \(!fav)") == nil {
             run("tell application \"Music\" to set loved of current track to \(!fav)")
         }
+    }
+
+    /// Sample track for screenshots (nothing from the real player is shown).
+    func loadDemo() {
+        demoMode = true
+        player = .music
+        title = "Golden Hour Drive"
+        artist = "The Night Signals"
+        duration = 224
+        position = 81
+        positionDate = Date()
+        isPlaying = true
+        shuffle = true
+        repeatMode = .all
+        volume = 72
+        isFavorite = true
+        let art = NSImage(size: NSSize(width: 600, height: 600), flipped: false) { rect in
+            let colors = [NSColor(srgbRed: 1, green: 0.42, blue: 0.3, alpha: 1), NSColor(srgbRed: 0.85, green: 0.2, blue: 0.6, alpha: 1),
+                          NSColor(srgbRed: 0.3, green: 0.15, blue: 0.7, alpha: 1)]
+            NSGradient(colors: colors)?.draw(in: rect, angle: -60)
+            NSColor(srgbRed: 1, green: 0.85, blue: 0.4, alpha: 0.95).setFill()
+            NSBezierPath(ovalIn: NSRect(x: 190, y: 250, width: 220, height: 220)).fill()
+            NSColor(srgbRed: 0.12, green: 0.05, blue: 0.25, alpha: 0.9).setFill()
+            let hills = NSBezierPath()
+            hills.move(to: NSPoint(x: 0, y: 0))
+            hills.line(to: NSPoint(x: 0, y: 220))
+            hills.curve(to: NSPoint(x: 600, y: 200), controlPoint1: NSPoint(x: 200, y: 330), controlPoint2: NSPoint(x: 380, y: 90))
+            hills.line(to: NSPoint(x: 600, y: 0))
+            hills.close()
+            hills.fill()
+            return true
+        }
+        setArtwork(art)
     }
 
     // MARK: Controls

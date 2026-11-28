@@ -98,6 +98,20 @@ final class CalendarStore: ObservableObject {
         }
     }
 
+    /// Sample events for screenshots; not saved.
+    func loadDemo() {
+        let now = Date()
+        access = .granted
+        events = [
+            CalendarEvent(id: "d1", title: "Design review", start: now.addingTimeInterval(9 * 60), end: now.addingTimeInterval(54 * 60),
+                          isAllDay: false, color: .systemOrange, link: URL(string: "https://meet.google.com/demo")),
+            CalendarEvent(id: "d2", title: "Lunch with Sara", start: now.addingTimeInterval(3 * 3600), end: now.addingTimeInterval(4 * 3600),
+                          isAllDay: false, color: .systemGreen, link: nil),
+            CalendarEvent(id: "d3", title: "Ship Halo 1.0", start: now.addingTimeInterval(26 * 3600), end: now.addingTimeInterval(27 * 3600),
+                          isAllDay: false, color: .systemPurple, link: nil),
+        ]
+    }
+
     private static func meetingLink(_ event: EKEvent) -> URL? {
         let pattern = #"https?://[^\s<>"]*(zoom\.us|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com|whereby\.com|facetime\.apple\.com|meet\.jit\.si)[^\s<>"]*"#
         let texts = [event.url?.absoluteString, event.location, event.notes].compactMap { $0 }

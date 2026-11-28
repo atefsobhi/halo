@@ -203,6 +203,16 @@ final class FocusTimer: ObservableObject {
         }
     }
 
+    /// Sample stats for screenshots; not saved.
+    func loadDemo() {
+        todayMinutes = 105
+        todaySessions = 4
+        let minutes: [Double] = [50, 75, 25, 100, 60, 125, 105]
+        week = week.enumerated().map { i, day in
+            DayStat(id: day.id, label: day.label, minutes: minutes[i % minutes.count], isToday: day.isToday)
+        }
+    }
+
     static func format(_ t: TimeInterval) -> String {
         let s = Int(t.rounded(.up))
         if s >= 3600 { return String(format: "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60) }

@@ -8,6 +8,8 @@
     <string>Halo</string>
     <key>CFBundleDisplayName</key>
     <string>Halo</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleExecutable</key>
     <string>Halo</string>
     <key>CFBundlePackageType</key>

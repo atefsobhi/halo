@@ -120,6 +120,17 @@ final class WeatherService: NSObject, ObservableObject, CLLocationManagerDelegat
         }.resume()
     }
 
+    /// Sample weather for screenshots; not saved.
+    func loadDemo() {
+        place = Place(name: "Cairo", lat: 30.0444, lon: 31.2357)
+        temperature = 24
+        high = 27
+        low = 15
+        code = 1
+        isDay = true
+        status = .ready
+    }
+
     // MARK: CLLocationManagerDelegate
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
