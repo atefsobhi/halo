@@ -83,7 +83,7 @@ struct NotchBackground: View {
                 // Light catching the glass edge.
                 shape.stroke(LinearGradient(colors: [.white.opacity(0), .white.opacity(0.08), .white.opacity(0.3)],
                                             startPoint: .top, endPoint: .bottom), lineWidth: 1.2)
-            } else {
+            } else if vm.isExpanded || !(vm.hasHardwareNotch && vm.activity == .none) {
                 Color.black
             }
             if vm.isExpanded && vm.isDropTargeted {
@@ -238,7 +238,7 @@ struct OpenNotchContent: View {
 
             Group {
                 switch vm.tab {
-                case .home: HomeTab(media: vm.media)
+                case .home: HomeTab(media: vm.media, controls: vm.controls, audio: vm.audio)
                 case .system: SystemTab(sys: vm.system, battery: vm.battery)
                 case .controls: ControlsTab(controls: vm.controls, audio: vm.audio, meter: vm.meter, picker: vm.colorPicker)
                 case .capture: CaptureTab(capture: vm.capture, audio: vm.audio)
@@ -322,6 +322,14 @@ struct SettingsMenu: View {
             .pickerStyle(.inline)
             Divider()
             Toggle("Volume & Brightness HUD", isOn: $vm.hudEnabled)
+            if vm.hudEnabled {
+                Toggle("Hide macOS Volume & Brightness HUD", isOn: $vm.replaceSystemHUD)
+                if vm.replaceSystemHUD && !vm.hudInterceptionActive {
+                    Button("Grant Accessibility for HUD…") {
+                        BadgeWatcher.requestTrust()
+                    }
+                }
+            }
             Toggle("Glow on New Notifications", isOn: $vm.glowEnabled)
             Toggle("Meeting Alerts", isOn: $vm.meetingAlerts)
             Toggle("AirPods & Headphones Card", isOn: $vm.deviceBanners)
@@ -340,6 +348,7 @@ struct SettingsMenu: View {
                     }
                 }))
             Text("⌃⌥Space  open  ·  ⌃⌥R  record  ·  ⌃⌥C  pick color")
+            Text("Now Playing: Space play/pause · ←/→ seek · ↑/↓ volume · M mute")
             Divider()
             Button("Quit Halo") { NSApp.terminate(nil) }
         } label: {

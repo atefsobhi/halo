@@ -147,6 +147,7 @@ final class NotchViewModel: ObservableObject {
     @Published var tab: NotchTab = .home
     @Published var isDropTargeted = false
     @Published var notchSize: CGSize
+    @Published var hasHardwareNotch: Bool
     @Published var style: NotchStyle {
         didSet { UserDefaults.standard.set(style.rawValue, forKey: "halo.style") }
     }
@@ -155,7 +156,19 @@ final class NotchViewModel: ObservableObject {
     @Published private(set) var notice: Notice?
 
     // Settings
-    @Published var hudEnabled: Bool { didSet { UserDefaults.standard.set(hudEnabled, forKey: "halo.hud") } }
+    @Published var hudEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(hudEnabled, forKey: "halo.hud")
+            updateHUDInterception(promptIfNeeded: false)
+        }
+    }
+    @Published var replaceSystemHUD: Bool {
+        didSet {
+            UserDefaults.standard.set(replaceSystemHUD, forKey: "halo.replaceSystemHUD")
+            updateHUDInterception(promptIfNeeded: replaceSystemHUD)
+        }
+    }
+    @Published private(set) var hudInterceptionActive = false
     @Published var glowEnabled: Bool {
         didSet {
             UserDefaults.standard.set(glowEnabled, forKey: "halo.glow")
@@ -191,11 +204,13 @@ final class NotchViewModel: ObservableObject {
     private var noticeWork: DispatchWorkItem?
     private var bag = Set<AnyCancellable>()
 
-    init(notchSize: CGSize) {
+    init(notchSize: CGSize, hasHardwareNotch: Bool = false) {
         self.notchSize = notchSize
+        self.hasHardwareNotch = hasHardwareNotch
         let d = UserDefaults.standard
         style = NotchStyle(rawValue: d.string(forKey: "halo.style") ?? "") ?? .aurora
         hudEnabled = d.object(forKey: "halo.hud") as? Bool ?? true
+        replaceSystemHUD = d.object(forKey: "halo.replaceSystemHUD") as? Bool ?? true
         glowEnabled = d.bool(forKey: "halo.glow")
         meetingAlerts = d.object(forKey: "halo.meetings") as? Bool ?? true
         deviceBanners = d.object(forKey: "halo.devices") as? Bool ?? true
@@ -209,6 +224,14 @@ final class NotchViewModel: ObservableObject {
         colorPicker.objectWillChange.sink(receiveValue: forward).store(in: &bag)
 
         badges.isEnabled = glowEnabled
+        hudMonitor.onInterceptionChange = { [weak self] active in
+            self?.hudInterceptionActive = active
+        }
+        let shouldPromptOnce = hudEnabled && replaceSystemHUD && !d.bool(forKey: "halo.promptedAccessibilityForHUD")
+        if shouldPromptOnce {
+            d.set(true, forKey: "halo.promptedAccessibilityForHUD")
+        }
+        updateHUDInterception(promptIfNeeded: shouldPromptOnce)
         if let place = weather.place { prayers.update(lat: place.lat, lon: place.lon) }
         weather.onPlaceChange = { [weak self] place in self?.prayers.update(lat: place.lat, lon: place.lon) }
         audio.onDefaultInputChange = { [weak self] in self?.meter.restartIfRunning() }
@@ -222,6 +245,20 @@ final class NotchViewModel: ObservableObject {
         if timer.isActive { return .timer }
         if media.isPlaying && media.hasTrack { return .music }
         return .none
+    }
+
+    /// The notch tab that belongs to whatever is driving the notch right now:
+    /// sound/music -> Now Playing, focus timer -> Focus, recording -> Capture, ….
+    var activityTab: NotchTab? {
+        switch activity {
+        case .music: return .home
+        case .timer: return .timer
+        case .recording: return .capture
+        case .hud: return .home
+        case .charging: return nil
+        case .notice: return nil
+        case .none: return nil
+        }
     }
 
     /// Open, or showing a banner: either way the notch is big.
@@ -310,6 +347,10 @@ final class NotchViewModel: ObservableObject {
     }
 
     // MARK: HUD and notices
+
+    private func updateHUDInterception(promptIfNeeded: Bool) {
+        hudMonitor.setInterceptionEnabled(hudEnabled && replaceSystemHUD, promptIfNeeded: promptIfNeeded)
+    }
 
     func showHUD(_ kind: HUDState.Kind, value: Double, muted: Bool) {
         guard hudEnabled, !isExpanded else { return }

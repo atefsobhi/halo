@@ -37,7 +37,9 @@ It's native SwiftUI with Liquid Glass, it runs entirely on your Mac, and it's fr
 ## Features
 
 ### 🎵 Now Playing
-Apple Music and Spotify, with the cover's colors painted across the notch. Drag the bar to seek, jump ±15 seconds, shuffle, repeat, set the volume, favorite the song (Music). While a song plays, the closed notch shows the cover and a little equalizer.
+Apple Music and Spotify, with the cover's colors painted across the notch. Drag the bar to seek (hover to preview the time), jump ±15 seconds, change speed from 0.5× to 2×, shuffle, repeat, set the volume, and switch speakers or AirPods right from the player. Set a **sleep timer** (15–90 minutes or end of the current track), copy the song info or album, favorite the song (Music), and open the full details panel for album, audio quality, lyrics and what's next. While a song plays, the closed notch shows the cover and a little equalizer.
+
+Keyboard: `Space` play/pause, `←`/`→` seek 15s (`⇧` for 30s), `↑`/`↓` volume, `M` mute, while Now Playing is open.
 
 ### 📊 System
 Live CPU, GPU and memory with graphs, battery health, cycles and watts, network speed, free disk, temperature, and the apps using the most CPU or RAM, with a quit button (hold ⌥ to force quit). Activity Monitor without opening Activity Monitor.
@@ -143,6 +145,7 @@ Prayer times, feasts, fasts and the verse of the day are all calculated or store
 | `⌃⌥Space` | Open or close the notch |
 | `⌃⌥R` | Start or stop a screen recording |
 | `⌃⌥C` | Live color picker (click to pick, `Esc` to cancel) |
+| `Space` · `←` `→` · `↑` `↓` · `M` | In Now Playing: play/pause, seek, volume, mute |
 | `Esc` or a click outside | Close the notch |
 
 ## Settings

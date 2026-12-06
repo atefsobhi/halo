@@ -11,13 +11,18 @@ enum NotchGeometry {
 
     /// Size of the hardware notch. Screens without one get a virtual notch of menu-bar height.
     static func notchSize(for screen: NSScreen) -> CGSize {
+        let menuBar = screen.frame.maxY - screen.visibleFrame.maxY
         if screen.safeAreaInsets.top > 0,
            let left = screen.auxiliaryTopLeftArea,
            let right = screen.auxiliaryTopRightArea {
+            // The camera housing is 1 pt shorter than the menu bar that wraps it.
+            // Match the menu bar (without inheriting a much taller bar) so the
+            // black pill doesn't leave a hairline under the hardware notch.
+            let housing = screen.safeAreaInsets.top
+            let height = max(housing, min(menuBar, housing + 1))
             return CGSize(width: screen.frame.width - left.width - right.width,
-                          height: screen.safeAreaInsets.top)
+                          height: height)
         }
-        let menuBar = screen.frame.maxY - screen.visibleFrame.maxY
         return CGSize(width: 200, height: max(24, menuBar))
     }
 }
@@ -55,7 +60,8 @@ final class NotchController {
 
     init() {
         screen = NotchGeometry.notchScreen()
-        vm = NotchViewModel(notchSize: NotchGeometry.notchSize(for: screen))
+        vm = NotchViewModel(notchSize: NotchGeometry.notchSize(for: screen),
+                            hasHardwareNotch: screen.safeAreaInsets.top > 0)
     }
 
     func start() {
@@ -72,10 +78,16 @@ final class NotchController {
             MainActor.assumeIsolated { self?.relayout() }
         }
         nc.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.menuTracking = true }
+            MainActor.assumeIsolated {
+                self?.menuTracking = true
+                self?.panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
+            }
         }
         nc.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.menuTracking = false }
+            MainActor.assumeIsolated {
+                self?.menuTracking = false
+                self?.panel.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()))
+            }
         }
 
         vm.timer.onFinish = { [weak self] in self?.peek(tab: .timer, seconds: 6) }
@@ -118,9 +130,13 @@ final class NotchController {
         wireFeatures()
 
         if let m = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
-            guard let self, event.keyCode == UInt16(kVK_Escape), self.vm.isOpen else { return event }
-            self.close()
-            return nil
+            guard let self, self.vm.isOpen else { return event }
+            if event.keyCode == UInt16(kVK_Escape) {
+                self.close()
+                return nil
+            }
+            if self.vm.tab == .home, self.handleMediaKey(event) { return nil }
+            return event
         }) { monitors.append(m) }
 
         // A click anywhere outside the notch (or outside a card) closes it right away.
@@ -133,6 +149,45 @@ final class NotchController {
             guard let self, event.window === self.panel else { return event }
             return self.handleClick(at: NSEvent.mouseLocation) ? nil : event
         }) { monitors.append(m) }
+    }
+
+    /// Keyboard transport while Now Playing is open: Space, ←/→, ↑/↓ and M.
+    private func handleMediaKey(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard !flags.contains(.command), !flags.contains(.control), !flags.contains(.option) else {
+            return false
+        }
+        switch Int(event.keyCode) {
+        case kVK_Space:
+            vm.media.playPause()
+            return true
+        case kVK_LeftArrow:
+            vm.media.skip(by: flags.contains(.shift) ? -30 : -15)
+            return true
+        case kVK_RightArrow:
+            vm.media.skip(by: flags.contains(.shift) ? 30 : 15)
+            return true
+        case kVK_UpArrow:
+            adjustMediaVolume(by: 0.05)
+            return true
+        case kVK_DownArrow:
+            adjustMediaVolume(by: -0.05)
+            return true
+        case kVK_ANSI_M:
+            guard !flags.contains(.shift) else { return false }
+            if vm.media.player != nil { vm.media.toggleMute() } else { vm.controls.toggleMute() }
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func adjustMediaVolume(by delta: Double) {
+        if vm.media.player != nil {
+            vm.media.setVolume(min(100, max(0, vm.media.volume + delta * 100)), commit: true)
+        } else {
+            vm.controls.setVolume(min(1, max(0, vm.controls.volume + delta)), commit: true)
+        }
     }
 
     /// Closes the notch or dismisses a card when the click lands outside it. Returns true if it did.
@@ -272,7 +327,7 @@ final class NotchController {
         guard let tab else { return }
         vm.dismissBanner()
         vm.tab = tab
-        open()
+        open(fromBanner: true)
     }
 
     // MARK: Window
@@ -285,7 +340,7 @@ final class NotchController {
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = false
-        p.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
+        p.level = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()))
         p.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         p.isMovable = false
         p.hidesOnDeactivate = false
@@ -311,6 +366,7 @@ final class NotchController {
     private func relayout() {
         screen = NotchGeometry.notchScreen()
         vm.notchSize = NotchGeometry.notchSize(for: screen)
+        vm.hasHardwareNotch = screen.safeAreaInsets.top > 0
         panel.setFrame(panelFrame(), display: true)
     }
 
@@ -400,10 +456,23 @@ final class NotchController {
     }
 
     func open() {
+        open(fromBanner: false)
+    }
+
+    /// `fromBanner` keeps a banner click's tab (device / meeting / …) instead of overriding it.
+    func open(fromBanner: Bool) {
         cancelClose()
         guard !vm.isOpen else { return }
         if vm.banner != nil && !vm.colorPicker.isPicking { vm.dismissBanner() }
-        if vm.capture.isBusy { vm.tab = .capture }
+        // Opening the notch should land on the tab of the task that's actually running
+        // (sound -> Now Playing, focus timer -> Focus, recording -> Capture, …).
+        if fromBanner {
+            if vm.capture.isBusy { vm.tab = .capture }
+        } else if vm.capture.isBusy {
+            vm.tab = .capture
+        } else if let tab = vm.activityTab {
+            vm.tab = tab
+        }
         vm.isOpen = true
         panel.ignoresMouseEvents = false
     }
@@ -421,7 +490,7 @@ final class NotchController {
     /// Opens for a few seconds without the mouse (timer done, hotkey).
     private func peek(tab: NotchTab, seconds: Double) {
         vm.tab = tab
-        open()
+        open(fromBanner: true)
         pinned = true
         enteredSincePin = false
         peekID += 1

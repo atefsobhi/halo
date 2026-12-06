@@ -116,6 +116,7 @@ struct GlassSlider: View {
     let colors: [Color]
     let onChange: (Double) -> Void
     let onCommit: (Double) -> Void
+    var onHover: ((Double?) -> Void)? = nil
     @State private var drag: Double?
     @State private var hover = false
 
@@ -140,6 +141,14 @@ struct GlassSlider: View {
             .frame(height: active ? 8 : 5)
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let location):
+                    onHover?(min(max(0, location.x / width), 1))
+                case .ended:
+                    onHover?(nil)
+                }
+            }
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { g in
                     let x = min(max(0, g.location.x / width), 1)
